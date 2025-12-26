@@ -1,0 +1,16 @@
+{
+  "name": "com.cck.mcphttpserver",
+  "displayName": "MCP HTTP Server",
+  "version": "0.0.1",
+  "unity": "2022.3",
+  "description": "MCP的HTTP服务器",
+  "keywords": [
+  ],
+  "author": {
+    "name": "混世凯",
+    "email": "307290340@qq.com",
+    "url": ""
+  },
+  "unityRelease": "20f1",
+  "type": "library"
+}
