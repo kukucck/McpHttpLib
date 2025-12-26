@@ -14,10 +14,13 @@ namespace MCP.Editor
         private static HttpListener _listener;
         private static Thread _listenerThread;
         private static bool _running;
+        private static int _port = 3456;
 
         static UnityMcpHttpBridge()
         {
-            StartServer(3456);
+            // Do not auto-start on reload/compile; provide manual control via menu.
+            AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
+            EditorApplication.quitting += OnEditorQuit;
         }
 
         public static void StartServer(int port)
@@ -35,6 +38,7 @@ namespace MCP.Editor
             _listenerThread.Start();
 
             Debug.Log($"[MCP] Unity MCP HTTP Server started on port {port}");
+            _port = port;
         }
 
         private static void ListenLoop()
@@ -48,7 +52,9 @@ namespace MCP.Editor
                 }
                 catch (Exception e)
                 {
-                    Debug.LogException(e);
+                    // When stopping the listener, GetContext throws; ignore if not running
+                    if (_running)
+                        Debug.LogException(e);
                 }
             }
         }
@@ -79,6 +85,75 @@ namespace MCP.Editor
             context.Response.ContentEncoding = Encoding.UTF8;
             context.Response.OutputStream.Write(buffer, 0, buffer.Length);
             context.Response.OutputStream.Close();
+        }
+
+        public static void StopServer()
+        {
+            if (!_running) return;
+
+            try
+            {
+                _running = false;
+                _listener?.Stop();
+                _listener?.Close();
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[MCP] Error stopping server: {e.Message}");
+            }
+
+            try
+            {
+                if (_listenerThread != null && _listenerThread.IsAlive)
+                {
+                    // Wait briefly for the listening thread to exit
+                    if (!_listenerThread.Join(500))
+                    {
+                        try { _listenerThread.Interrupt(); } catch {}
+                    }
+                }
+            }
+            catch { }
+
+            _listenerThread = null;
+            _listener = null;
+
+            Debug.Log("[MCP] Unity MCP HTTP Server stopped");
+        }
+
+        private static void OnBeforeAssemblyReload()
+        {
+            // Stop if running to prevent port conflicts on recompile
+            StopServer();
+        }
+
+        private static void OnEditorQuit()
+        {
+            StopServer();
+        }
+
+        [MenuItem("MCP HTTP/Start Server", false, 0)]
+        public static void MenuStart()
+        {
+            StartServer(_port);
+        }
+
+        [MenuItem("MCP HTTP/Start Server", true)]
+        public static bool MenuStartValidate()
+        {
+            return !_running;
+        }
+
+        [MenuItem("MCP HTTP/Stop Server", false, 1)]
+        public static void MenuStop()
+        {
+            StopServer();
+        }
+
+        [MenuItem("MCP HTTP/Stop Server", true)]
+        public static bool MenuStopValidate()
+        {
+            return _running;
         }
 
         [Serializable]
