@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Reflection;
+using MCP.Editor.Tools;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -106,11 +107,20 @@ E. ScriptableObject / 数据资产
             switch (path)
             {
                 case "project.describe":
-                    return ProjectInfo();
+                    return ProjectInfoTool.Describe();
                 case "project.list_packages":
-                    return ListPackages();
+                    return PackageListTool.List();
                 case "code.list_assemblies":
                     return AssemblyScanner.ListAssemblies();
+                case "code.search_types":
+                    return SearchTypes(
+                        GetQuery(request, "keyword"),
+                        GetQuery(request, "assembly"),
+                        GetQuery(request, "namespace"),
+                        GetQuery(request, "baseType"),
+                        GetIntQuery(request, "page", 1),
+                        GetIntQuery(request, "pageSize", 50)
+                    );
                 case "code.describe_assembly":
                     return DescribeAssembly(GetQuery(request, "name"));
                 case "code.list_types":
@@ -145,6 +155,11 @@ E. ScriptableObject / 数据资产
                     return DataListScriptableObjects();
                 case "data.describe_scriptable_object":
                     return DataDescribeScriptableObject(GetQuery(request, "type"));
+                case "assistant.suggest_next":
+                    return AssistantSuggestNext(
+                        GetQuery(request, "from"),
+                        request
+                    );
 
                 default:
                     return JsonUtility.ToJson(new
@@ -286,6 +301,63 @@ E. ScriptableObject / 数据资产
             page = Math.Max(1, page);
             pageSize = Math.Max(1, pageSize);
             var items = allTypes
+                .OrderBy(t => t.Namespace).ThenBy(t => t.Name)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .Select(t => new TypeSummary
+                {
+                    name = t.FullName,
+                    ns = t.Namespace,
+                    assembly = t.Assembly.GetName().Name,
+                    isMonoBehaviour = typeof(MonoBehaviour).IsAssignableFrom(t),
+                    isScriptableObject = typeof(ScriptableObject).IsAssignableFrom(t)
+                })
+                .ToList();
+
+            var dto = new TypeListDto
+            {
+                page = page,
+                pageSize = pageSize,
+                total = total,
+                items = items
+            };
+
+            return JsonUtility.ToJson(dto, true);
+        }
+
+        // -----------------------
+        // 5.1 code.search_types (by keyword + optional filters)
+        private static string SearchTypes(string keyword, string assemblyName, string namespaceFilter, string baseTypeName, int page, int pageSize)
+        {
+            var allTypes = AppDomain.CurrentDomain.GetAssemblies()
+                .SelectMany(a => SafeGetTypes(a));
+
+            if (!IsNullOrWhite(assemblyName))
+                allTypes = allTypes.Where(t => t.Assembly.GetName().Name == assemblyName);
+            if (!IsNullOrWhite(namespaceFilter))
+                allTypes = allTypes.Where(t => t.Namespace != null && t.Namespace.StartsWith(namespaceFilter));
+            if (!IsNullOrWhite(baseTypeName))
+            {
+                var bt = FindType(baseTypeName);
+                if (bt != null)
+                    allTypes = allTypes.Where(t => bt.IsAssignableFrom(t) && t != bt);
+            }
+
+            if (!IsNullOrWhite(keyword))
+            {
+                var kw = keyword.Trim();
+                allTypes = allTypes.Where(t =>
+                    (!string.IsNullOrEmpty(t.FullName) && t.FullName.IndexOf(kw, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                    (!string.IsNullOrEmpty(t.Name) && t.Name.IndexOf(kw, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                    (!string.IsNullOrEmpty(t.Namespace) && t.Namespace.IndexOf(kw, StringComparison.OrdinalIgnoreCase) >= 0)
+                );
+            }
+
+            var list = allTypes.ToList();
+            var total = list.Count;
+            page = Math.Max(1, page);
+            pageSize = Math.Max(1, pageSize);
+            var items = list
                 .OrderBy(t => t.Namespace).ThenBy(t => t.Name)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
@@ -695,6 +767,176 @@ E. ScriptableObject / 数据资产
             };
 
             return JsonUtility.ToJson(dto, true);
+        }
+
+        // -----------------------
+        // assistant.suggest_next
+        [Serializable]
+        private class NextQuery { public string path; public string query; public string reason; }
+        [Serializable]
+        private class SuggestResponse { public string from; public List<NextQuery> suggestions; public List<string> stopHints; }
+
+        private static string AssistantSuggestNext(string from, HttpListenerRequest req)
+        {
+            var suggestions = new List<NextQuery>();
+            var stopHints = new List<string>();
+            from = string.IsNullOrWhiteSpace(from) ? string.Empty : from;
+
+            string assembly = GetQuery(req, "assembly");
+            string ns = GetQuery(req, "namespace");
+            string baseType = GetQuery(req, "baseType");
+            string type = GetQuery(req, "type");
+            string assetPath = GetQuery(req, "path");
+            string keyword = GetQuery(req, "keyword");
+            int page = GetIntQuery(req, "page", 1);
+            int pageSize = GetIntQuery(req, "pageSize", 50);
+
+            void Add(string p, string q, string r)
+            {
+                suggestions.Add(new NextQuery { path = p, query = q, reason = r });
+            }
+
+            // Generic stop hints
+            stopHints.Add("当你已得到：核心类型的结构摘要、关键依赖以及至少一个实际使用证据（Prefab 或 ScriptableObject 实例）时可停止并总结。");
+
+            switch (from)
+            {
+                case "project.describe":
+                    Add("code.list_assemblies", string.Empty, "进入代码层，先列出项目程序集");
+                    Add("project.list_packages", string.Empty, "查看Package来源，辅助定位目标包");
+                    break;
+
+                case "project.list_packages":
+                    Add("code.list_assemblies", string.Empty, "结合包名，进一步定位相关程序集");
+                    break;
+
+                case "code.list_assemblies":
+                {
+                    // 选取几个可能的候选程序集（优先 *.Runtime, 然后 Assembly-CSharp，再任意）
+                    var names = AppDomain.CurrentDomain.GetAssemblies()
+                        .Select(a => a.GetName().Name)
+                        .Distinct()
+                        .ToList();
+                    foreach (var an in names.Where(n => n.EndsWith(".Runtime", StringComparison.Ordinal)).Take(2))
+                        Add("code.describe_assembly", $"name={Uri.EscapeDataString(an)}", "优先描述 Runtime 程序集");
+                    if (names.Contains("Assembly-CSharp"))
+                        Add("code.describe_assembly", "name=Assembly-CSharp", "常见默认脚本程序集");
+                    // 如果包含 EasyOctree 相关程序集，优先建议
+                    foreach (var an in names.Where(n => n.IndexOf("Octree", StringComparison.OrdinalIgnoreCase) >= 0).Take(2))
+                        Add("code.describe_assembly", $"name={Uri.EscapeDataString(an)}", "疑似八叉树相关程序集");
+                    break;
+                }
+
+                case "code.describe_assembly":
+                    if (!IsNullOrWhite(GetQuery(req, "name")))
+                    {
+                        var an = GetQuery(req, "name");
+                        Add("code.list_types", $"assembly={Uri.EscapeDataString(an)}&page=1&pageSize=50", "列出该程序集类型");
+                        Add("code.list_types", $"assembly={Uri.EscapeDataString(an)}&baseType=MonoBehaviour&page=1&pageSize=50", "优先找运行期入口 MonoBehaviour");
+                    }
+                    else
+                    {
+                        Add("code.list_assemblies", string.Empty, "缺少 name 参数，返回上一步补齐");
+                    }
+                    break;
+
+                case "code.list_types":
+                {
+                    // 基于已给过滤器再推荐进一步动作
+                    if (!IsNullOrWhite(assembly))
+                    {
+                        // 选取该程序集下 Top-N 类型建议描述
+                        var types = AppDomain.CurrentDomain.GetAssemblies()
+                            .Where(a => a.GetName().Name == assembly)
+                            .SelectMany(SafeGetTypes)
+                            .Where(t => IsNullOrWhite(ns) || (t.Namespace != null && t.Namespace.StartsWith(ns)))
+                            .Where(t => IsNullOrWhite(baseType) || (FindType(baseType) != null && FindType(baseType).IsAssignableFrom(t) && FindType(baseType) != t))
+                            .OrderBy(t => t.Namespace).ThenBy(t => t.Name)
+                            .Take(5)
+                            .ToList();
+                        foreach (var t in types)
+                        {
+                            Add("code.describe_type", $"type={Uri.EscapeDataString(t.FullName)}", "深入单个类型结构");
+                        }
+                    }
+                    // 补充：若范围不清，提供搜索入口
+                    Add("code.search_types", $"keyword=Octree&assembly={Uri.EscapeDataString(assembly ?? string.Empty)}", "按关键词搜索潜在八叉树类型");
+                    break;
+                }
+
+                case "code.search_types":
+                    Add("code.list_types", $"assembly={Uri.EscapeDataString(assembly ?? string.Empty)}&namespace={Uri.EscapeDataString(ns ?? string.Empty)}&baseType={Uri.EscapeDataString(baseType ?? string.Empty)}&page={page}&pageSize={pageSize}", "根据搜索结果收敛回分页列表");
+                    break;
+
+                case "code.describe_type":
+                    if (!IsNullOrWhite(type))
+                    {
+                        Add("code.list_references", $"type={Uri.EscapeDataString(type)}", "查看字段/属性类型依赖");
+                        var tt = FindType(type);
+                        if (tt != null && typeof(MonoBehaviour).IsAssignableFrom(tt))
+                            Add("prefab.list_script_references", string.Empty, "统计该脚本在 Prefab 中的实际使用");
+                        if (tt != null && typeof(ScriptableObject).IsAssignableFrom(tt))
+                            Add("data.list_scriptable_objects", string.Empty, "查看同类型数据资产分布");
+                    }
+                    break;
+
+                case "code.list_references":
+                    if (!IsNullOrWhite(type))
+                        Add("code.describe_type", $"type={Uri.EscapeDataString(type)}", "回到源类型，结合依赖完成总结");
+                    break;
+
+                case "prefab.list":
+                    if (!IsNullOrWhite(assetPath))
+                    {
+                        // 如果是特定目录，挑若干 Prefab 进行结构描述
+                        var guids = AssetDatabase.FindAssets("t:Prefab");
+                        int added = 0;
+                        foreach (var g in guids)
+                        {
+                            var p = AssetDatabase.GUIDToAssetPath(g);
+                            if (p.Replace('\\', '/').Contains(assetPath))
+                            {
+                                Add("prefab.describe", $"path={Uri.EscapeDataString(p)}&maxDepth=2", "抽样查看 Prefab 结构与组件脚本");
+                                if (++added >= 3) break;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        Add("prefab.list_groups", string.Empty, "先按目录聚合，找到密集区域");
+                    }
+                    break;
+
+                case "prefab.describe":
+                    if (!IsNullOrWhite(assetPath))
+                    {
+                        Add("prefab.list_script_references", string.Empty, "从全局角度看脚本使用频次");
+                    }
+                    break;
+
+                case "prefab.list_groups":
+                    Add("prefab.list", "page=1&pageSize=50", "进入列表抽样");
+                    break;
+
+                case "prefab.list_script_references":
+                    Add("code.describe_type", "type=Assembly-CSharp", "选择具体脚本类型后再描述（示例占位）");
+                    break;
+
+                case "data.list_scriptable_objects":
+                    Add("data.describe_scriptable_object", "type=Assembly-CSharp.SomeConfig", "选择一个出现次数较多的SO类型（示例占位）");
+                    break;
+
+                case "data.describe_scriptable_object":
+                    Add("code.describe_type", $"type={Uri.EscapeDataString(type ?? string.Empty)}", "回到类型结构，补全字段信息");
+                    break;
+
+                default:
+                    Add("project.describe", string.Empty, "未知起点，回到项目概览");
+                    break;
+            }
+
+            var resp = new SuggestResponse { from = from, suggestions = suggestions, stopHints = stopHints };
+            return JsonUtility.ToJson(resp, true);
         }
 
         // -----------------------
