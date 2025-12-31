@@ -7,20 +7,9 @@ namespace MCP.Editor.Tools
 {
     public static class ProjectInfoTool
     {
-        [System.Serializable]
-        private class ProjectInfoDto
-        {
-            public string unityVersion;
-            public string productName;
-            public string companyName;
-            public string platform;
-            public string colorSpace;
-            public string renderPipeline;
-        }
-
         public static string Describe()
         {
-            var dto = new ProjectInfoDto
+            var dto = new ProjectInfo
             {
                 unityVersion = Application.unityVersion,
                 productName = PlayerSettings.productName,
@@ -29,10 +18,12 @@ namespace MCP.Editor.Tools
                 colorSpace = PlayerSettings.colorSpace.ToString(),
                 renderPipeline = GraphicsSettings.currentRenderPipeline != null
                     ? GraphicsSettings.currentRenderPipeline.GetType().Name
-                    : "Built-in"
+                    : "Built-in",
             };
+            dto.nextSuggestions = dto.GetNextSuggestion();
             return JsonUtility.ToJson(dto, true);
         }
+        
     }
 }
 #endif

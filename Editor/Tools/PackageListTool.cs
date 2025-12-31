@@ -11,7 +11,13 @@ namespace MCP.Editor.Tools
             var manifestPath = System.IO.Path.Combine(Application.dataPath, "../Packages/manifest.json");
             if (!File.Exists(manifestPath))
                 return "{}";
-            return File.ReadAllText(manifestPath);
+            
+            string info = File.ReadAllText(manifestPath);
+            var dto = new PackageListInfo
+            {
+                packageListInfo = info
+            };
+            return JsonUtility.ToJson(dto, true);
         }
     }
 }

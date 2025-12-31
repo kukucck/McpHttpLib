@@ -88,16 +88,6 @@ E. ScriptableObject / 数据资产
 实现要点：公共字段摘要、是否被 Prefab / Script 引用。
     
     */
-    [Serializable]
-    public class ProjectInfoDto
-    {
-        public string unityVersion;
-        public string productName;
-        public string companyName;
-        public string platform;
-        public string colorSpace;
-        public string renderPipeline;
-    }
 
     public static class UnityProjectScanner
     {
@@ -111,9 +101,9 @@ E. ScriptableObject / 数据资产
                 case "project.list_packages":
                     return PackageListTool.List();
                 case "code.list_assemblies":
-                    return AssemblyScanner.ListAssemblies();
+                    return AssemblyTools.ListAssemblies();
                 case "code.search_types":
-                    return SearchTypes(
+                    return TypeTools.SearchTypes(
                         GetQuery(request, "keyword"),
                         GetQuery(request, "assembly"),
                         GetQuery(request, "namespace"),
@@ -122,9 +112,9 @@ E. ScriptableObject / 数据资产
                         GetIntQuery(request, "pageSize", 50)
                     );
                 case "code.describe_assembly":
-                    return DescribeAssembly(GetQuery(request, "name"));
+                    return AssemblyTools.DescribeAssembly(GetQuery(request, "name"));
                 case "code.list_types":
-                    return ListTypes(
+                    return TypeTools.ListTypes(
                         GetQuery(request, "assembly"),
                         GetQuery(request, "namespace"),
                         GetQuery(request, "baseType"),
@@ -133,7 +123,7 @@ E. ScriptableObject / 数据资产
                     );
                 case "code.describe_type":
                     string typeQuery = GetQuery(request, "type");
-                    return DescribeType(typeQuery);
+                    return TypeTools.DescribeType(typeQuery);
                 case "code.list_references":
                     return ListTypeReferences(GetQuery(request, "type"));
                 case "prefab.list_groups":
@@ -168,23 +158,6 @@ E. ScriptableObject / 数据资产
                         path = path
                     });
             }
-        }
-
-        private static string ProjectInfo()
-        {
-            var dto = new ProjectInfoDto
-            {
-                unityVersion = Application.unityVersion,
-                productName = PlayerSettings.productName,
-                companyName = PlayerSettings.companyName,
-                platform = EditorUserBuildSettings.activeBuildTarget.ToString(),
-                colorSpace = PlayerSettings.colorSpace.ToString(),
-                renderPipeline = GraphicsSettings.currentRenderPipeline != null
-                    ? GraphicsSettings.currentRenderPipeline.GetType().Name
-                    : "Built-in"
-            };
-
-            return JsonUtility.ToJson(dto, true);
         }
 
         private static string ListPackages()
@@ -225,162 +198,12 @@ E. ScriptableObject / 数据资产
             return def;
         }
 
-        private static bool IsNullOrWhite(string s) => string.IsNullOrWhiteSpace(s);
-
-        // -----------------------
-        // 4. code.describe_assembly
-        [Serializable]
-        private class AssemblyDescribeDto
-        {
-            public string name;
-            public int typeCount;
-            public int monoBehaviourCount;
-            public int scriptableObjectCount;
-            public string[] sampleNamespaces;
-        }
-
-        private static string DescribeAssembly(string assemblyName)
-        {
-            if (IsNullOrWhite(assemblyName))
-                return JsonUtility.ToJson(new { error = "Missing 'name'" });
-
-            var types = AppDomain.CurrentDomain.GetAssemblies()
-                .SelectMany(a => SafeGetTypes(a))
-                .Where(t => t.Assembly.GetName().Name == assemblyName)
-                .ToList();
-
-            var dto = new AssemblyDescribeDto
-            {
-                name = assemblyName,
-                typeCount = types.Count,
-                monoBehaviourCount = types.Count(t => typeof(MonoBehaviour).IsAssignableFrom(t)),
-                scriptableObjectCount = types.Count(t => typeof(ScriptableObject).IsAssignableFrom(t)),
-                sampleNamespaces = types.Select(t => t.Namespace).Where(n => !string.IsNullOrEmpty(n)).Distinct().Take(10).ToArray()
-            };
-
-            return JsonUtility.ToJson(dto, true);
-        }
-
         // -----------------------
         // 5. code.list_types
-        [Serializable]
-        private class TypeSummary
-        {
-            public string name;
-            public string ns;
-            public string assembly;
-            public bool isMonoBehaviour;
-            public bool isScriptableObject;
-        }
 
-        [Serializable]
-        private class TypeListDto
-        {
-            public int page;
-            public int pageSize;
-            public int total;
-            public List<TypeSummary> items;
-        }
-
-        private static string ListTypes(string assemblyName, string namespaceFilter, string baseTypeName, int page, int pageSize)
-        {
-            var allTypes = AppDomain.CurrentDomain.GetAssemblies()
-                .SelectMany(a => SafeGetTypes(a))
-                .Where(t => IsNullOrWhite(assemblyName) || t.Assembly.GetName().Name == assemblyName)
-                .Where(t => IsNullOrWhite(namespaceFilter) || (t.Namespace != null && t.Namespace.StartsWith(namespaceFilter)))
-                .ToList();
-
-            if (!IsNullOrWhite(baseTypeName))
-            {
-                var bt = FindType(baseTypeName);
-                if (bt != null)
-                    allTypes = allTypes.Where(t => bt.IsAssignableFrom(t) && t != bt).ToList();
-            }
-
-            var total = allTypes.Count;
-            page = Math.Max(1, page);
-            pageSize = Math.Max(1, pageSize);
-            var items = allTypes
-                .OrderBy(t => t.Namespace).ThenBy(t => t.Name)
-                .Skip((page - 1) * pageSize)
-                .Take(pageSize)
-                .Select(t => new TypeSummary
-                {
-                    name = t.FullName,
-                    ns = t.Namespace,
-                    assembly = t.Assembly.GetName().Name,
-                    isMonoBehaviour = typeof(MonoBehaviour).IsAssignableFrom(t),
-                    isScriptableObject = typeof(ScriptableObject).IsAssignableFrom(t)
-                })
-                .ToList();
-
-            var dto = new TypeListDto
-            {
-                page = page,
-                pageSize = pageSize,
-                total = total,
-                items = items
-            };
-
-            return JsonUtility.ToJson(dto, true);
-        }
 
         // -----------------------
         // 5.1 code.search_types (by keyword + optional filters)
-        private static string SearchTypes(string keyword, string assemblyName, string namespaceFilter, string baseTypeName, int page, int pageSize)
-        {
-            var allTypes = AppDomain.CurrentDomain.GetAssemblies()
-                .SelectMany(a => SafeGetTypes(a));
-
-            if (!IsNullOrWhite(assemblyName))
-                allTypes = allTypes.Where(t => t.Assembly.GetName().Name == assemblyName);
-            if (!IsNullOrWhite(namespaceFilter))
-                allTypes = allTypes.Where(t => t.Namespace != null && t.Namespace.StartsWith(namespaceFilter));
-            if (!IsNullOrWhite(baseTypeName))
-            {
-                var bt = FindType(baseTypeName);
-                if (bt != null)
-                    allTypes = allTypes.Where(t => bt.IsAssignableFrom(t) && t != bt);
-            }
-
-            if (!IsNullOrWhite(keyword))
-            {
-                var kw = keyword.Trim();
-                allTypes = allTypes.Where(t =>
-                    (!string.IsNullOrEmpty(t.FullName) && t.FullName.IndexOf(kw, StringComparison.OrdinalIgnoreCase) >= 0) ||
-                    (!string.IsNullOrEmpty(t.Name) && t.Name.IndexOf(kw, StringComparison.OrdinalIgnoreCase) >= 0) ||
-                    (!string.IsNullOrEmpty(t.Namespace) && t.Namespace.IndexOf(kw, StringComparison.OrdinalIgnoreCase) >= 0)
-                );
-            }
-
-            var list = allTypes.ToList();
-            var total = list.Count;
-            page = Math.Max(1, page);
-            pageSize = Math.Max(1, pageSize);
-            var items = list
-                .OrderBy(t => t.Namespace).ThenBy(t => t.Name)
-                .Skip((page - 1) * pageSize)
-                .Take(pageSize)
-                .Select(t => new TypeSummary
-                {
-                    name = t.FullName,
-                    ns = t.Namespace,
-                    assembly = t.Assembly.GetName().Name,
-                    isMonoBehaviour = typeof(MonoBehaviour).IsAssignableFrom(t),
-                    isScriptableObject = typeof(ScriptableObject).IsAssignableFrom(t)
-                })
-                .ToList();
-
-            var dto = new TypeListDto
-            {
-                page = page,
-                pageSize = pageSize,
-                total = total,
-                items = items
-            };
-
-            return JsonUtility.ToJson(dto, true);
-        }
 
         // -----------------------
         // 6. code.describe_type
@@ -402,39 +225,6 @@ E. ScriptableObject / 数据资产
             public List<FieldInfoDto> publicFields;
         }
 
-        private static string DescribeType(string typeName)
-        {
-            if (IsNullOrWhite(typeName))
-                return JsonUtility.ToJson(new { error = "Missing 'type'" });
-
-            var t = FindType(typeName);
-            if (t == null)
-                return JsonUtility.ToJson(new { error = $"Type not found: {typeName}" });
-
-            var chain = new List<string>();
-            var cur = t;
-            while (cur != null)
-            {
-                chain.Add(cur.FullName);
-                cur = cur.BaseType;
-            }
-
-            var fields = t.GetFields(BindingFlags.Public | BindingFlags.Instance)
-                .Select(f => new FieldInfoDto { name = f.Name, type = f.FieldType.FullName })
-                .ToList();
-
-            var dto = new TypeDescribeDto
-            {
-                name = t.FullName,
-                assembly = t.Assembly.GetName().Name,
-                inheritance = chain.ToArray(),
-                isMonoBehaviour = typeof(MonoBehaviour).IsAssignableFrom(t),
-                isScriptableObject = typeof(ScriptableObject).IsAssignableFrom(t),
-                publicFields = fields
-            };
-
-            return JsonUtility.ToJson(dto, true);
-        }
 
         // -----------------------
         // 7. code.list_references (basic: field/property type references)
@@ -454,10 +244,10 @@ E. ScriptableObject / 数据资产
 
         private static string ListTypeReferences(string typeName)
         {
-            if (IsNullOrWhite(typeName))
+            if (CommonTools.IsNullOrWhite(typeName))
                 return JsonUtility.ToJson(new { error = "Missing 'type'" });
 
-            var t = FindType(typeName);
+            var t = CommonTools.FindType(typeName);
             if (t == null)
                 return JsonUtility.ToJson(new { error = $"Type not found: {typeName}" });
 
@@ -547,10 +337,10 @@ E. ScriptableObject / 数据资产
             foreach (var g in guids)
             {
                 var p = AssetDatabase.GUIDToAssetPath(g);
-                if (!IsNullOrWhite(pathFilter) && !p.Replace('\\', '/').Contains(pathFilter)) continue;
+                if (!CommonTools.IsNullOrWhite(pathFilter) && !p.Replace('\\', '/').Contains(pathFilter)) continue;
                 var go = AssetDatabase.LoadAssetAtPath<GameObject>(p);
                 bool isVar = PrefabUtility.GetPrefabAssetType(go) == PrefabAssetType.Variant;
-                if (!IsNullOrWhite(variantFilter))
+                if (!CommonTools.IsNullOrWhite(variantFilter))
                 {
                     var wantVar = variantFilter.Equals("true", StringComparison.OrdinalIgnoreCase);
                     if (wantVar != isVar) continue;
@@ -588,7 +378,7 @@ E. ScriptableObject / 数据资产
 
         private static string PrefabDescribe(string path, int maxDepth)
         {
-            if (IsNullOrWhite(path))
+            if (CommonTools.IsNullOrWhite(path))
                 return JsonUtility.ToJson(new { error = "Missing 'path'" });
 
             var go = AssetDatabase.LoadAssetAtPath<GameObject>(path);
@@ -731,10 +521,10 @@ E. ScriptableObject / 数据资产
 
         private static string DataDescribeScriptableObject(string typeName)
         {
-            if (IsNullOrWhite(typeName))
+            if (CommonTools.IsNullOrWhite(typeName))
                 return JsonUtility.ToJson(new { error = "Missing 'type'" });
 
-            var t = FindType(typeName);
+            var t = CommonTools.FindType(typeName);
             if (t == null || !typeof(ScriptableObject).IsAssignableFrom(t))
                 return JsonUtility.ToJson(new { error = $"ScriptableObject type not found: {typeName}" });
 
@@ -796,18 +586,41 @@ E. ScriptableObject / 数据资产
                 suggestions.Add(new NextQuery { path = p, query = q, reason = r });
             }
 
-            // Generic stop hints
+            // Generic stop hints - will be customized per endpoint
             stopHints.Add("当你已得到：核心类型的结构摘要、关键依赖以及至少一个实际使用证据（Prefab 或 ScriptableObject 实例）时可停止并总结。");
+
+            // Add context-specific stop hints based on endpoint
+            switch (from)
+            {
+                case "code.describe_type":
+                    stopHints.Add("已获得类型的完整结构（字段、方法、继承关系）后，可以总结该类型的职责和用途。");
+                    break;
+                case "prefab.describe":
+                    stopHints.Add("已了解 Prefab 的层级结构和主要组件后，可以总结其功能和设计模式。");
+                    break;
+                case "data.describe_scriptable_object":
+                    stopHints.Add("已获得 ScriptableObject 的字段结构和实例列表后，可以总结其配置用途。");
+                    break;
+                case "code.list_references":
+                    stopHints.Add("已分析完类型的依赖关系后，可以评估其耦合度和设计质量。");
+                    break;
+                case "prefab.list_script_references":
+                    stopHints.Add("已统计完脚本在 Prefab 中的使用情况后，可以识别核心组件和使用模式。");
+                    break;
+            }
 
             switch (from)
             {
                 case "project.describe":
                     Add("code.list_assemblies", string.Empty, "进入代码层，先列出项目程序集");
                     Add("project.list_packages", string.Empty, "查看Package来源，辅助定位目标包");
+                    Add("prefab.list_groups", string.Empty, "查看 Prefab 资源分布，了解项目结构");
+                    Add("data.list_scriptable_objects", string.Empty, "查看 ScriptableObject 数据资产类型");
                     break;
 
                 case "project.list_packages":
                     Add("code.list_assemblies", string.Empty, "结合包名，进一步定位相关程序集");
+                    Add("project.describe", string.Empty, "返回项目概览，查看整体信息");
                     break;
 
                 case "code.list_assemblies":
@@ -828,7 +641,7 @@ E. ScriptableObject / 数据资产
                 }
 
                 case "code.describe_assembly":
-                    if (!IsNullOrWhite(GetQuery(req, "name")))
+                    if (!CommonTools.IsNullOrWhite(GetQuery(req, "name")))
                     {
                         var an = GetQuery(req, "name");
                         Add("code.list_types", $"assembly={Uri.EscapeDataString(an)}&page=1&pageSize=50", "列出该程序集类型");
@@ -843,14 +656,14 @@ E. ScriptableObject / 数据资产
                 case "code.list_types":
                 {
                     // 基于已给过滤器再推荐进一步动作
-                    if (!IsNullOrWhite(assembly))
+                    if (!CommonTools.IsNullOrWhite(assembly))
                     {
                         // 选取该程序集下 Top-N 类型建议描述
                         var types = AppDomain.CurrentDomain.GetAssemblies()
                             .Where(a => a.GetName().Name == assembly)
-                            .SelectMany(SafeGetTypes)
-                            .Where(t => IsNullOrWhite(ns) || (t.Namespace != null && t.Namespace.StartsWith(ns)))
-                            .Where(t => IsNullOrWhite(baseType) || (FindType(baseType) != null && FindType(baseType).IsAssignableFrom(t) && FindType(baseType) != t))
+                            .SelectMany(CommonTools.SafeGetTypes)
+                            .Where(t => CommonTools.IsNullOrWhite(ns) || (t.Namespace != null && t.Namespace.StartsWith(ns)))
+                            .Where(t => CommonTools.IsNullOrWhite(baseType) || (CommonTools.FindType(baseType) != null && CommonTools.FindType(baseType).IsAssignableFrom(t) && CommonTools.FindType(baseType) != t))
                             .OrderBy(t => t.Namespace).ThenBy(t => t.Name)
                             .Take(5)
                             .ToList();
@@ -865,28 +678,57 @@ E. ScriptableObject / 数据资产
                 }
 
                 case "code.search_types":
-                    Add("code.list_types", $"assembly={Uri.EscapeDataString(assembly ?? string.Empty)}&namespace={Uri.EscapeDataString(ns ?? string.Empty)}&baseType={Uri.EscapeDataString(baseType ?? string.Empty)}&page={page}&pageSize={pageSize}", "根据搜索结果收敛回分页列表");
+                    if (!CommonTools.IsNullOrWhite(keyword))
+                    {
+                        Add("code.list_types", $"assembly={Uri.EscapeDataString(assembly ?? string.Empty)}&namespace={Uri.EscapeDataString(ns ?? string.Empty)}&baseType={Uri.EscapeDataString(baseType ?? string.Empty)}&page={page}&pageSize={pageSize}", "根据搜索结果收敛回分页列表");
+                        // 建议描述搜索到的类型
+                        var searchResults = AppDomain.CurrentDomain.GetAssemblies()
+                            .Where(a => CommonTools.IsNullOrWhite(assembly) || a.GetName().Name == assembly)
+                            .SelectMany(CommonTools.SafeGetTypes)
+                            .Where(t => t.FullName != null && t.FullName.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0)
+                            .Take(3);
+                        foreach (var t in searchResults)
+                        {
+                            Add("code.describe_type", $"type={Uri.EscapeDataString(t.FullName)}", $"查看搜索到的类型 {t.Name} 的详细结构");
+                        }
+                    }
                     break;
 
                 case "code.describe_type":
-                    if (!IsNullOrWhite(type))
+                    if (!CommonTools.IsNullOrWhite(type))
                     {
                         Add("code.list_references", $"type={Uri.EscapeDataString(type)}", "查看字段/属性类型依赖");
-                        var tt = FindType(type);
+                        var tt = CommonTools.FindType(type);
                         if (tt != null && typeof(MonoBehaviour).IsAssignableFrom(tt))
+                        {
                             Add("prefab.list_script_references", string.Empty, "统计该脚本在 Prefab 中的实际使用");
+                            Add("prefab.list_components", string.Empty, "查看该组件在所有 Prefab 中的使用统计");
+                        }
                         if (tt != null && typeof(ScriptableObject).IsAssignableFrom(tt))
+                        {
                             Add("data.list_scriptable_objects", string.Empty, "查看同类型数据资产分布");
+                            Add("data.describe_scriptable_object", $"type={Uri.EscapeDataString(type)}", "查看该 ScriptableObject 的实例和字段详情");
+                        }
+                        // 如果有基类，建议查看基类结构
+                        if (tt != null && tt.BaseType != null && tt.BaseType != typeof(object) && tt.BaseType != typeof(MonoBehaviour) && tt.BaseType != typeof(ScriptableObject))
+                        {
+                            Add("code.describe_type", $"type={Uri.EscapeDataString(tt.BaseType.FullName)}", $"查看基类 {tt.BaseType.Name} 的结构");
+                        }
                     }
                     break;
 
                 case "code.list_references":
-                    if (!IsNullOrWhite(type))
+                    if (!CommonTools.IsNullOrWhite(type))
+                    {
                         Add("code.describe_type", $"type={Uri.EscapeDataString(type)}", "回到源类型，结合依赖完成总结");
+                        var tt = CommonTools.FindType(type);
+                        if (tt != null && typeof(MonoBehaviour).IsAssignableFrom(tt))
+                            Add("prefab.list_script_references", string.Empty, "查看该脚本在 Prefab 中的实际使用情况");
+                    }
                     break;
 
                 case "prefab.list":
-                    if (!IsNullOrWhite(assetPath))
+                    if (!CommonTools.IsNullOrWhite(assetPath))
                     {
                         // 如果是特定目录，挑若干 Prefab 进行结构描述
                         var guids = AssetDatabase.FindAssets("t:Prefab");
@@ -900,34 +742,75 @@ E. ScriptableObject / 数据资产
                                 if (++added >= 3) break;
                             }
                         }
+                        Add("prefab.list_components", string.Empty, "查看该目录下 Prefab 的组件使用统计");
+                        Add("prefab.list_script_references", string.Empty, "查看该目录下 Prefab 的脚本引用情况");
                     }
                     else
                     {
                         Add("prefab.list_groups", string.Empty, "先按目录聚合，找到密集区域");
+                        Add("prefab.list_components", string.Empty, "查看所有 Prefab 的组件使用统计");
                     }
                     break;
 
                 case "prefab.describe":
-                    if (!IsNullOrWhite(assetPath))
+                    if (!CommonTools.IsNullOrWhite(assetPath))
                     {
                         Add("prefab.list_script_references", string.Empty, "从全局角度看脚本使用频次");
+                        Add("prefab.list_components", string.Empty, "查看该 Prefab 使用的组件类型统计");
+                        // 建议查看该 Prefab 中使用的脚本类型
+                        var go = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
+                        if (go != null)
+                        {
+                            var scripts = go.GetComponentsInChildren<MonoBehaviour>(true)
+                                .Where(mb => mb != null)
+                                .Select(mb => mb.GetType().FullName)
+                                .Distinct()
+                                .Take(3);
+                            foreach (var scriptType in scripts)
+                            {
+                                Add("code.describe_type", $"type={Uri.EscapeDataString(scriptType)}", $"查看脚本 {scriptType.Split('.').Last()} 的详细结构");
+                            }
+                        }
                     }
                     break;
 
                 case "prefab.list_groups":
                     Add("prefab.list", "page=1&pageSize=50", "进入列表抽样");
+                    Add("prefab.list_components", string.Empty, "查看所有 Prefab 的组件使用统计");
+                    break;
+
+                case "prefab.list_components":
+                    // 从组件统计中找到自定义脚本组件，建议深入描述
+                    Add("prefab.list_script_references", string.Empty, "聚焦到 MonoBehaviour 脚本组件的使用情况");
+                    Add("code.list_types", "baseType=MonoBehaviour&page=1&pageSize=50", "查看所有 MonoBehaviour 类型");
                     break;
 
                 case "prefab.list_script_references":
+                    // 从脚本引用列表中选择高频脚本进行类型描述
                     Add("code.describe_type", "type=Assembly-CSharp", "选择具体脚本类型后再描述（示例占位）");
+                    Add("prefab.describe", "path=Assets/Prefabs/Example.prefab&maxDepth=2", "查看使用该脚本的具体 Prefab 结构");
                     break;
 
                 case "data.list_scriptable_objects":
-                    Add("data.describe_scriptable_object", "type=Assembly-CSharp.SomeConfig", "选择一个出现次数较多的SO类型（示例占位）");
+                    // 从实际的 ScriptableObject 类型中选择高频类型进行描述
+                    var soTypes = AppDomain.CurrentDomain.GetAssemblies()
+                        .SelectMany(CommonTools.SafeGetTypes)
+                        .Where(t => typeof(ScriptableObject).IsAssignableFrom(t) && !t.IsAbstract && t != typeof(ScriptableObject))
+                        .Take(3);
+                    foreach (var soType in soTypes)
+                    {
+                        Add("data.describe_scriptable_object", $"type={Uri.EscapeDataString(soType.FullName)}", $"查看 {soType.Name} 的实例和字段详情");
+                    }
+                    Add("code.list_types", "baseType=ScriptableObject&page=1&pageSize=50", "查看所有 ScriptableObject 类型列表");
                     break;
 
                 case "data.describe_scriptable_object":
-                    Add("code.describe_type", $"type={Uri.EscapeDataString(type ?? string.Empty)}", "回到类型结构，补全字段信息");
+                    if (!CommonTools.IsNullOrWhite(type))
+                    {
+                        Add("code.describe_type", $"type={Uri.EscapeDataString(type)}", "回到类型结构，补全字段信息");
+                        Add("code.list_references", $"type={Uri.EscapeDataString(type)}", "查看该 ScriptableObject 的字段依赖关系");
+                        Add("data.list_scriptable_objects", string.Empty, "返回查看所有 ScriptableObject 类型列表");
+                    }
                     break;
 
                 default:
@@ -941,28 +824,6 @@ E. ScriptableObject / 数据资产
 
         // -----------------------
         // Utils
-        private static IEnumerable<Type> SafeGetTypes(Assembly a)
-        {
-            try { return a.GetTypes(); } catch { return Array.Empty<Type>(); }
-        }
-
-        private static Type FindType(string name)
-        {
-            // Try assembly-qualified first
-            var t = Type.GetType(name, false);
-            if (t != null) return t;
-            // Fallback: search by FullName and Name
-            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
-            {
-                Type ft = null;
-                try { ft = asm.GetType(name, false); } catch { }
-                if (ft != null) return ft;
-            }
-            // Try linear scan
-            return AppDomain.CurrentDomain.GetAssemblies()
-                .SelectMany(a => SafeGetTypes(a))
-                .FirstOrDefault(x => x.FullName == name || x.Name == name);
-        }
     }
 }
 #endif
