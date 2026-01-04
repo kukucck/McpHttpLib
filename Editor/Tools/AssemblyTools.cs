@@ -8,11 +8,16 @@ using UnityEngine;
 
 public static class AssemblyTools
 {
-    public static string ListAssemblies()
+    public static string ListAssemblies(int page = 1, int pageSize = 50)
     {
-        var asmdefGuids = AssetDatabase.FindAssets("t:AssemblyDefinitionAsset");
-        
-        var result = new AssemblyListInfo();
+        string[] searchFolders = new[]
+        {
+            "Assets",
+            "Packages"
+        };
+        var asmdefGuids = AssetDatabase.FindAssets("t:AssemblyDefinitionAsset", searchFolders);
+
+        var allAssemblies = new List<AssemblyInfo>();
 
         foreach (var guid in asmdefGuids)
         {
@@ -23,7 +28,7 @@ public static class AssemblyTools
 
             AsmdefData asmdefData = JsonUtility.FromJson<AsmdefData>(json);
 
-            result.Assemblies.Add(new AssemblyInfo
+            allAssemblies.Add(new AssemblyInfo
             {
                 name = asmdefData.name,
                 path = path,
@@ -34,6 +39,25 @@ public static class AssemblyTools
             });
         }
 
+        // 分页逻辑
+        var total = allAssemblies.Count;
+        page = Math.Max(1, page);
+        pageSize = Math.Max(1, pageSize);
+        var pagedAssemblies = allAssemblies
+            .OrderBy(a => a.name)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToList();
+
+        var result = new AssemblyListInfo
+        {
+            page = page,
+            pageSize = pageSize,
+            total = total,
+            Assemblies = pagedAssemblies
+        };
+
+        result.nextSuggestions = result.GetNextSuggestion();
 
         return JsonUtility.ToJson(result, true);
     }
@@ -57,6 +81,9 @@ public static class AssemblyTools
             sampleNamespaces = types.Select(t => t.Namespace).Where(n => !string.IsNullOrEmpty(n)).Distinct().Take(10).ToArray()
         };
 
+        dto.nextSuggestions = dto.GetNextSuggestion();
+
         return JsonUtility.ToJson(dto, true);
     }
+
 }

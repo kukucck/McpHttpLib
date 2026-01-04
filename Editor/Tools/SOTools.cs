@@ -55,6 +55,8 @@ namespace MCP.Editor.Tools
                     if (examples.Count < 5) examples.Add(p);
                 }
             }
+            
+            
 
             var dto = new ScriptableDescribeDto
             {
@@ -63,6 +65,7 @@ namespace MCP.Editor.Tools
                 sampleAssets = examples,
                 publicFields = fields
             };
+            // dto.nextSuggestions = dto.GetNextSuggestion();
 
             return JsonUtility.ToJson(dto, true);
         }

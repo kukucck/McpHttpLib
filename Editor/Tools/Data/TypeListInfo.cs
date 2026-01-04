@@ -16,14 +16,19 @@ namespace MCP.Editor
             List<NextSuggestionInfo> nextSuggestions = new List<NextSuggestionInfo>();
             nextSuggestions.Add(new NextSuggestionInfo()
             {
-                query = "project.describe",
-                reason = "返回项目概览"
+                query = "code.list_classes_in_assembly",
+                reason = "可以从此Assembly开始，通过引导查看到代码源文件"
             });
             //describeType
             nextSuggestions.Add(new NextSuggestionInfo()
             {
                 query = "code.describe_type",
                 reason = "查看某个类型的描述信息"
+            });
+            nextSuggestions.Add(new NextSuggestionInfo()
+            {
+                query = "project.describe",
+                reason = "返回项目概览"
             });
             return nextSuggestions;
         }

@@ -99,9 +99,12 @@ E. ScriptableObject / 数据资产
                 case "project.describe":
                     return ProjectInfoTool.Describe();
                 case "project.list_packages":
-                    return PackageListTool.List();
+                    return PackageListTool.GetAllPackages();
                 case "code.list_assemblies":
-                    return AssemblyTools.ListAssemblies();
+                    return AssemblyTools.ListAssemblies(
+                        GetIntQuery(request, "page", 1),
+                        GetIntQuery(request, "pageSize", 50)
+                    );
                 case "code.search_types":
                     return TypeTools.SearchTypes(
                         GetQuery(request, "keyword"),
@@ -115,7 +118,7 @@ E. ScriptableObject / 数据资产
                     return AssemblyTools.DescribeAssembly(GetQuery(request, "name"));
                 case "code.list_types":
                     return TypeTools.ListTypes(
-                        GetQuery(request, "assembly"),
+                        GetQuery(request,"assembly"),
                         GetQuery(request, "namespace"),
                         GetQuery(request, "baseType"),
                         GetIntQuery(request, "page", 1),
@@ -126,6 +129,10 @@ E. ScriptableObject / 数据资产
                     return TypeTools.DescribeType(typeQuery);
                 case "code.list_references":
                     return CodeTools.ListTypeReferences(GetQuery(request, "type"));
+                case "code.list_classes_in_assembly":
+                    return CodeTools.GetClassPathsInAssembly(GetQuery(request, "assembly"));
+                case "code.show_class_content":
+                    return CodeTools.GetClassFile(GetQuery(request, "path"));
                 case "prefab.list_groups":
                     return PrefabTools.PrefabListGroups();
                 case "prefab.list":

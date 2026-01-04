@@ -59,6 +59,7 @@ namespace MCP.Editor.Tools
                 total = total,
                 items = items
             };
+            dto.nextSuggestions = dto.GetNextSuggestion();
 
             return JsonUtility.ToJson(dto, true);
         }
@@ -100,8 +101,9 @@ namespace MCP.Editor.Tools
                 page = page,
                 pageSize = pageSize,
                 total = total,
-                items = items
+                items = items,
             };
+            dto.nextSuggestions = dto.GetNextSuggestion();
 
             return JsonUtility.ToJson(dto, true);
         }
@@ -136,6 +138,7 @@ namespace MCP.Editor.Tools
                 isScriptableObject = typeof(ScriptableObject).IsAssignableFrom(t),
                 publicFields = fields
             };
+            dto.nextSuggestions = dto.GetNextSuggestion();
 
             return JsonUtility.ToJson(dto, true);
         }
