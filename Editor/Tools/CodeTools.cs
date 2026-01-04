@@ -1,26 +1,19 @@
-#if UNITY_EDITOR
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using UnityEngine;
-using MCP.Editor.Tools;
 
 namespace MCP.Editor.Tools
 {
-    public static class CodeReferenceScanner
+    public class CodeTools
     {
-        [Serializable]
-        private class TypeReferenceDto { public string type; public int count; }
-        [Serializable]
-        private class TypeReferencesWrapper { public string sourceType; public List<TypeReferenceDto> references; }
-
-        public static string ListReferences(string typeName)
+        public static string ListTypeReferences(string typeName)
         {
-            if (string.IsNullOrWhiteSpace(typeName))
+            if (CommonTools.IsNullOrWhite(typeName))
                 return JsonUtility.ToJson(new { error = "Missing 'type'" });
 
-            var t = ReflectionUtils.FindType(typeName);
+            var t = CommonTools.FindType(typeName);
             if (t == null)
                 return JsonUtility.ToJson(new { error = $"Type not found: {typeName}" });
 
@@ -28,19 +21,20 @@ namespace MCP.Editor.Tools
 
             foreach (var f in t.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static))
             {
-                AddRef(map, f.FieldType);
+                var ft = f.FieldType;
+                AddRef(map, ft);
             }
+
             foreach (var p in t.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static))
             {
                 try { AddRef(map, p.PropertyType); } catch { }
             }
 
-            var list = map.Select(kv => new TypeReferenceDto { type = kv.Key, count = kv.Value })
-                .OrderByDescending(x => x.count).ToList();
-            var dto = new TypeReferencesWrapper { sourceType = t.FullName, references = list };
+            var list = map.Select(kv => new TypeReferenceDto { type = kv.Key, count = kv.Value }).OrderByDescending(x => x.count).ToList();
+            var dto = new TypeReferenceInfo { sourceType = t.FullName, references = list };
             return JsonUtility.ToJson(dto, true);
         }
-
+        
         private static void AddRef(Dictionary<string, int> map, Type ft)
         {
             if (ft == null) return;
@@ -50,5 +44,5 @@ namespace MCP.Editor.Tools
             map[name]++;
         }
     }
+    
 }
-#endif
